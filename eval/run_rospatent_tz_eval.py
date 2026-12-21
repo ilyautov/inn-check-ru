@@ -234,7 +234,7 @@ def case_движок():
             tz = load("rospatent_tz")
             with contextlib.redirect_stdout(io.StringIO()):
                 tz.refresh(cache_dir=tz.CACHE_DIR, открыть=открыватель(
-                    мета=meta(дата=СЕГОДНЯ.replace("-", ""))))
+                    мета=meta(дата=tz._сегодня().replace("-", ""))))
             данные, av = fc.fetch_trademarks(None, "7707083893")
             check(errors, av["состояние"] == "ok" and данные["знаков"] == 3, "ok: %r" % av)
             пусто, av2 = fc.fetch_trademarks(None, "7700000000")
