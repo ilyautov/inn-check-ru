@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -100,13 +101,22 @@ def _rules_hash():
 
 
 @contextlib.contextmanager
-def _fixture_transport(case, now):
+def _fixture_clock(now):
     """Private eval-only injection, never read from a production argument/env/path."""
     class FixedDatetime(datetime):
         @classmethod
         def now(cls, tz=None):
             value = datetime.fromisoformat(now.replace('Z', '+00:00'))
             return value.astimezone(tz) if tz else value.replace(tzinfo=None)
+    with patch.object(run_workflow, '_now', return_value=now), \
+         patch.object(run_workflow, 'datetime', FixedDatetime), \
+         patch.object(run_store, 'datetime', FixedDatetime), \
+         patch.object(profiles.datetime, 'datetime', FixedDatetime):
+        yield
+
+
+@contextlib.contextmanager
+def _fixture_transport(case, now):
     recordings = case['recordings']
     # Local oracle context comes from real capture IDs, before any inspected
     # CLI/MCP DTO exists. It is never serialized or accepted as runtime input.
@@ -144,10 +154,7 @@ def _fixture_transport(case, now):
     # Bind all application wall-clock decisions, including pending/manual expiry.
     with patch.object(collector, 'collect', side_effect=collect), \
          patch.object(collector.CaptureSession, 'raw_refs', refs), \
-         patch.object(run_workflow, '_now', return_value=now), \
-         patch.object(run_workflow, 'datetime', FixedDatetime), \
-         patch.object(run_store, 'datetime', FixedDatetime), \
-         patch.object(profiles.datetime, 'datetime', FixedDatetime), \
+         _fixture_clock(now), \
          patch('urllib.request.urlopen', side_effect=AssertionError('network_forbidden')), \
          patch('socket.socket.connect', side_effect=AssertionError('network_forbidden')):
         yield trusted_refs
@@ -167,7 +174,9 @@ def _mcp(root, name, arguments):
     # This is the actual fixed-dispatch worker used by the SDK server, not a fake tool.
     # The separately runnable E2E test also exercises the real optional SDK stdio server.
     env = dict(os.environ, INN_CHECK_RUNS_DIR=str(root), PYTHONDONTWRITEBYTECODE='1')
-    process = subprocess.run([sys.executable, '-B', str(ROOT / 'mcp/tools_impl.py'), '--workflow-worker'],
+    # A fresh interpreter does not inherit the CLI fixture's patched clock.
+    process = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()),
+                              '--fixture-worker', run_workflow._now()],
         input=json.dumps({'name': name, 'arguments': arguments}, ensure_ascii=False),
         text=True, capture_output=True, env=env, timeout=45, check=False)
     if process.returncode:
@@ -1630,7 +1639,14 @@ def assert_gate(report):
         assert report['metrics'][name]['numerator'] == 0, name
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and sys.argv[1:2] == ['--fixture-worker']:
+    # Keep the clock override in the benchmark. The real MCP entry point
+    # still reads the same JSON request on stdin and computes its own result.
+    clock = sys.argv[2]
+    sys.argv = [str(ROOT / 'mcp/tools_impl.py'), '--workflow-worker']
+    with _fixture_clock(clock):
+        runpy.run_path(sys.argv[0], run_name='__main__')
+elif __name__ == '__main__':
     report = evaluate(load_cases(), now=CLOCK)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     assert_gate(report)

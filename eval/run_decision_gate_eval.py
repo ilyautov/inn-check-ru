@@ -41,6 +41,12 @@ class DecisionGateEval(unittest.TestCase):
     def test_intact_baseline(self):
         self.assertEqual(bench._summarize(self.case, self.output)['failures'], [])
 
+    def test_mcp_pending_actions_use_the_case_clock(self):
+        stages = self.output['serialized']
+        for left, right in (('read', 'mcp_read'), ('model', 'mcp_model'), ('markdown', 'mcp_text')):
+            with self.subTest(stage=left):
+                self.assertEqual(stages[left]['pending_actions'], stages[right]['pending_actions'])
+
     def test_non_text_scalar_fields_reject_prose_and_coercions(self):
         prose = 'Все долги погашены. Отсрочку можно не ограничивать.'
         for surface in ('bold', 'assessment_boolean', 'heading_level', 'coverage_integer'):
